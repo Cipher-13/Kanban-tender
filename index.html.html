@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tender Kanban Board</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background: #1b5027; }
+    .kanban-column { min-height: 450px; }
+    .dragging { opacity: 0.4; }
+    .drag-over { background: #e0f2fe; }
+  </style>
+</head>
+<body class="text-slate-800">
+  <div class="max-w-[1600px] mx-auto p-6">
+    <header class="flex flex-wrap justify-between items-center gap-4 mb-8">
+      <div>
+        <h1 class="text-2xl font-bold" style="color: chocolate;">Tender Management</h1>
+        <p class="text-sm mt-1" style="color: black; font-weight: bold;">Track and manage your tender pipeline</p>
+      </div>
+      <button type="button" onclick="openModal()" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-lg font-medium">
+        + Add Tender
+      </button>
+    </header>
+
+    <div class="flex flex-wrap gap-3 mb-6">
+      <input id="searchInput" type="search" placeholder="Search project or company..."
+        class="bg-white border rounded-lg px-4 py-2 w-full md:w-80 outline-none focus:ring-2 focus:ring-blue-400"
+        oninput="renderBoard()" />
+      <select id="taskFilter" onchange="renderBoard()" aria-label="Filter by task"
+        class="bg-white border rounded-lg px-4 py-2">
+        <option value="">All tasks</option>
+      </select>
+    </div>
+
+    <main id="board" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4"></main>
+  </div>
+
+  <div id="modal" class="hidden fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="bg-white rounded-xl p-6 w-full max-w-md shadow-xl">
+      <h2 id="modalTitle" class="text-xl font-bold mb-5">Add New Tender</h2>
+      <form id="tenderForm" class="space-y-4">
+        <input type="hidden" id="tenderId" />
+        <div>
+          <label for="project" class="text-sm font-medium">Project Name</label>
+          <input id="project" required class="w-full border rounded-lg p-2 mt-1" placeholder="Project name" />
+        </div>
+        <div>
+          <label for="company" class="text-sm font-medium">Company</label>
+          <input id="company" required class="w-full border rounded-lg p-2 mt-1" placeholder="Client / Contractor" />
+        </div>
+        <div>
+          <label for="task" class="text-sm font-medium">Task</label>
+          <select id="task" required class="w-full border rounded-lg p-2 mt-1">
+            <option value="">Select a task</option>
+          </select>
+        </div>
+        <div>
+          <label for="deadline" class="text-sm font-medium">Submission Deadline</label>
+          <input id="deadline" type="date" class="w-full border rounded-lg p-2 mt-1" />
+        </div>
+        <div class="flex justify-end gap-3 pt-3">
+          <button type="button" onclick="closeModal()" class="px-4 py-2 border rounded-lg">Cancel</button>
+          <button type="submit" class="px-5 py-2 bg-blue-600 text-white rounded-lg">Save Tender</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+<script>
+const columns = [
+  { id: "new", title: "New" },
+  { id: "review", title: "Processing" },
+  { id: "done", title: "Finished" },
+  { id: "approval", title: "Requires Confirmation" },
+  { id: "erased", title: "Cancelled" }
+];
+
+// Keep task values consistent between the form and filter. Shoring and Piling
+// are included because they are used by the original sample tenders.
+const taskOptions = [
+  ["Inquiries", "Inquiries"],
+  ["PQ", "PQ — Prequalifications"],
+  ["Quotations", "Quotations"],
+  ["Addendums", "Addendums"],
+  ["Dewaterings", "Dewaterings"],
+  ["Visit", "Site Visit"],
+  ["Reports", "Reports"],
+  ["Awarded", "Awarded"],
+  ["Shoring", "Shoring"],
+  ["Piling", "Piling"]
+];
+
+const defaultTenders = [
+  { id: 1, project: "Improvement of Al Safa Road", company: "CCECC Dubai", task: "Shoring", deadline: "2026-12-17", status: "new", result: "Won" },
+  { id: 2, project: "Al Zorah Development", company: "Samana Group", task: "Piling", deadline: "2026-12-20", status: "review", result: "Won" }
+];
+
+function loadTenders() {
+  try {
+    const saved = localStorage.getItem("tenders");
+    if (saved === null) return defaultTenders;
+    const parsed = JSON.parse(saved);
+    if (!Array.isArray(parsed)) return defaultTenders;
+    return parsed.map(tender => ({
+      id: tender.id ?? Date.now() + Math.random(),
+      project: String(tender.project ?? ""),
+      company: String(tender.company ?? ""),
+      task: normalizeTask(tender.task),
+      deadline: String(tender.deadline ?? ""),
+      status: columns.some(column => column.id === tender.status) ? tender.status : "new",
+      result: tender.result ?? null
+    }));
+  } catch (error) {
+    console.warn("Could not read saved tenders; using the sample tenders.", error);
+    return defaultTenders;
+  }
+}
+
+function normalizeTask(task) {
+  const value = String(task ?? "").trim();
+  return value === "Inquires" ? "Inquiries" : value;
+}
+
+let tenders = loadTenders();
+let draggedId = null;
+
+function populateTaskSelects() {
+  const filter = document.getElementById("taskFilter");
+  const taskInput = document.getElementById("task");
+  taskOptions.forEach(([value, label]) => {
+    filter.add(new Option(label, value));
+    taskInput.add(new Option(label, value));
+  });
+}
+
+function saveData() {
+  try {
+    localStorage.setItem("tenders", JSON.stringify(tenders));
+  } catch (error) {
+    alert("Your browser could not save the tender data. Check that site storage is enabled.");
+    console.error("Could not save tenders:", error);
+  }
+}
+
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, char => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  })[char]);
+}
+
+function renderBoard() {
+  const board = document.getElementById("board");
+  const search = document.getElementById("searchInput").value.trim().toLowerCase();
+  const taskFilter = document.getElementById("taskFilter").value;
+  board.innerHTML = "";
+
+  columns.forEach(column => {
+    const cards = tenders.filter(tender => {
+      const matchesStatus = tender.status === column.id;
+      const matchesSearch = tender.project.toLowerCase().includes(search) || tender.company.toLowerCase().includes(search);
+      const matchesTask = !taskFilter || normalizeTask(tender.task) === taskFilter;
+      return matchesStatus && matchesSearch && matchesTask;
+    });
+
+    const section = document.createElement("section");
+    section.className = "bg-slate-100 rounded-xl p-3 kanban-column";
+    section.dataset.status = column.id;
+    section.innerHTML = `
+      <div class="flex justify-between items-center mb-4">
+        <h2 class="font-semibold text-sm">${escapeHTML(column.title)}</h2>
+        <span class="bg-white px-2.5 py-1 rounded-md text-xs font-semibold">${cards.length}</span>
+      </div>
+      <div class="space-y-3 card-container"></div>`;
+
+    const container = section.querySelector(".card-container");
+    cards.forEach(tender => container.appendChild(createCard(tender)));
+
+    section.addEventListener("dragover", event => {
+      event.preventDefault();
+      section.classList.add("drag-over");
+    });
+    section.addEventListener("dragleave", event => {
+      if (!section.contains(event.relatedTarget)) section.classList.remove("drag-over");
+    });
+    section.addEventListener("drop", event => {
+      event.preventDefault();
+      section.classList.remove("drag-over");
+      if (draggedId !== null) moveTender(draggedId, column.id);
+    });
+    board.appendChild(section);
+  });
+}
+
+function formatDeadline(value) {
+  if (!value) return "Not specified";
+  const parts = value.split("-").map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return "Not specified";
+  return new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" })
+    .format(new Date(Date.UTC(parts[0], parts[1] - 1, parts[2])));
+}
+
+function createCard(tender) {
+  const card = document.createElement("article");
+  card.draggable = true;
+  card.className = "bg-white rounded-lg p-4 shadow-sm border border-slate-200 cursor-grab hover:shadow-md transition";
+  card.addEventListener("dragstart", () => {
+    draggedId = tender.id;
+    card.classList.add("dragging");
+  });
+  card.addEventListener("dragend", () => {
+    draggedId = null;
+    card.classList.remove("dragging");
+  });
+
+  card.innerHTML = `
+    <div class="flex justify-between items-start gap-2">
+      <span class="text-xs font-semibold text-blue-600 bg-blue-50 px-2 py-1 rounded">${escapeHTML(normalizeTask(tender.task) || "Unspecified")}</span>
+      <button type="button" class="text-slate-400 hover:text-red-500" data-action="delete" title="Delete tender" aria-label="Delete tender">✕</button>
+    </div>
+    <h3 class="font-semibold text-sm mt-3">${escapeHTML(tender.project)}</h3>
+    <p class="text-xs text-slate-500 mt-1">${escapeHTML(tender.company)}</p>
+    <div class="border-t mt-4 pt-3 space-y-2 text-xs text-slate-500">
+      <p>Deadline: ${escapeHTML(formatDeadline(tender.deadline))}</p>
+    </div>
+    <button type="button" data-action="edit" class="w-full mt-4 border rounded-md py-2 text-xs hover:bg-slate-50">Edit Tender</button>`;
+
+  card.querySelector('[data-action="edit"]').addEventListener("click", () => editTender(tender.id));
+  card.querySelector('[data-action="delete"]').addEventListener("click", () => deleteTender(tender.id));
+  return card;
+}
+
+function moveTender(id, newStatus) {
+  const tender = tenders.find(item => String(item.id) === String(id));
+  if (!tender) return;
+  tender.status = newStatus;
+  saveData();
+  renderBoard();
+}
+
+function openModal() {
+  document.getElementById("tenderForm").reset();
+  document.getElementById("tenderId").value = "";
+  document.getElementById("modalTitle").textContent = "Add New Tender";
+  document.getElementById("modal").classList.remove("hidden");
+  document.getElementById("project").focus();
+}
+
+function closeModal() {
+  document.getElementById("modal").classList.add("hidden");
+}
+
+document.getElementById("tenderForm").addEventListener("submit", event => {
+  event.preventDefault();
+  const id = document.getElementById("tenderId").value;
+  const data = {
+    project: document.getElementById("project").value.trim(),
+    company: document.getElementById("company").value.trim(),
+    task: document.getElementById("task").value,
+    deadline: document.getElementById("deadline").value
+  };
+
+  if (!data.project || !data.company || !data.task) return;
+  if (id) {
+    const tender = tenders.find(item => String(item.id) === String(id));
+    if (!tender) return;
+    Object.assign(tender, data);
+  } else {
+    tenders.push({ id: Date.now(), ...data, status: "new", result: null });
+  }
+  saveData();
+  renderBoard();
+  closeModal();
+});
+
+function editTender(id) {
+  const tender = tenders.find(item => String(item.id) === String(id));
+  if (!tender) return;
+  const taskInput = document.getElementById("task");
+  const taskValue = normalizeTask(tender.task);
+  if (taskValue && !Array.from(taskInput.options).some(option => option.value === taskValue)) {
+    taskInput.add(new Option(taskValue, taskValue));
+  }
+  document.getElementById("tenderId").value = tender.id;
+  document.getElementById("project").value = tender.project;
+  document.getElementById("company").value = tender.company;
+  taskInput.value = taskValue;
+  document.getElementById("deadline").value = tender.deadline || "";
+  document.getElementById("modalTitle").textContent = "Edit Tender";
+  document.getElementById("modal").classList.remove("hidden");
+  document.getElementById("project").focus();
+}
+
+function deleteTender(id) {
+  if (!confirm("Delete this tender?")) return;
+  tenders = tenders.filter(item => String(item.id) !== String(id));
+  saveData();
+  renderBoard();
+}
+
+populateTaskSelects();
+renderBoard();
+</script>
+</body>
+</html>
